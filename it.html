@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>IT Support Dashboard</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div class="hero-top">
+      <div class="hero-title">
+        <div class="hero-icon">🖥️</div>
+        <div>
+          <h1>IT Support Dashboard</h1>
+          <p class="sub">All tickets across the organization</p>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <span class="who">Signed in as <b id="whoName">—</b></span>
+        <button class="btn ghost small" onclick="logout()">Sign out</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stat-row">
+    <div class="stat"><div class="label">Open Tickets</div><div class="value" id="statOpen">0</div></div>
+    <div class="stat"><div class="label">High Priority</div><div class="value" id="statHigh">0</div></div>
+    <div class="stat"><div class="label">Resolved</div><div class="value" id="statResolved">0</div></div>
+    <div class="stat"><div class="label">Total</div><div class="value" id="statTotal">0</div></div>
+  </div>
+
+  <div class="split">
+    <div class="card">
+      <h3>🥧 Priority Mix</h3>
+      <div class="donut-wrap">
+        <svg id="donutSvg" width="110" height="110" viewBox="0 0 110 110"></svg>
+        <div class="donut-legend" id="donutLegend"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>📈 At a Glance</h3>
+      <p class="footnote" style="margin-top:0;">Every ticket below is live from the shared database — change any Status dropdown and the employee sees it the next time they open their tickets.</p>
+    </div>
+  </div>
+
+  <div class="card" id="itCard">
+    <h3>🗂️ All Tickets</h3>
+    <table>
+      <thead><tr><th>ID</th><th>Employee</th><th>Category</th><th>Priority</th><th>Status</th><th>Submitted</th><th>Attachment</th></tr></thead>
+      <tbody id="ticketBody"><tr><td colspan="7" class="footnote">Loading...</td></tr></tbody>
+    </table>
+  </div>
+</div>
+<div id="toastWrap"></div>
+
+<script src="/js/app.js"></script>
+<script>
+const STATUSES = ["New","Assigned","In Progress","Waiting for User","Reopened","Resolved","Closed"];
+const AVATAR_PALETTE = ["#4f46e5","#0ea5a5","#d97706","#dc2626","#16a34a","#0b1220"];
+let lastUpdatedCode = null;
+
+function colorForName(name) {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
+  return AVATAR_PALETTE[hash % AVATAR_PALETTE.length];
+}
+function initials(name) {
+  return name.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase();
+}
+
+async function init() {
+  const user = await requireSession('it_support');
+  if (!user) return;
+  document.getElementById('whoName').textContent = user.name;
+  await loadTickets();
+}
+
+function drawDonut(tickets) {
+  const counts = { High: 0, Medium: 0, Low: 0 };
+  tickets.forEach(t => counts[t.priority]++);
+  const total = tickets.length || 1;
+  const order = ["High", "Medium", "Low"];
+  const colors = { High: "#dc2626", Medium: "#d97706", Low: "#16a34a" };
+  const svg = document.getElementById('donutSvg');
+  const r = 42, cx = 55, cy = 55, circumference = 2 * Math.PI * r;
+  let offsetAcc = 0;
+  let html = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#f1f3f7" stroke-width="14"/>`;
+  order.forEach(key => {
+    const frac = counts[key] / total;
+    const len = frac * circumference;
+    html += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${colors[key]}" stroke-width="14"
+      stroke-dasharray="${len} ${circumference - len}" stroke-dashoffset="${-offsetAcc}"
+      transform="rotate(-90 ${cx} ${cy})" style="transition:stroke-dasharray 1s ease;"/>`;
+    offsetAcc += len;
+  });
+  html += `<text x="${cx}" y="${cy - 2}" text-anchor="middle" font-size="18" font-weight="800" fill="#0b1220">${tickets.length}</text>
+           <text x="${cx}" y="${cy + 13}" text-anchor="middle" font-size="8" fill="#64748b">tickets</text>`;
+  svg.innerHTML = html;
+
+  document.getElementById('donutLegend').innerHTML = order.map(key =>
+    `<div class="row"><span class="sw" style="background:${colors[key]}"></span>${key} — ${counts[key]}</div>`
+  ).join('');
+}
+
+async function loadTickets() {
+  const { tickets } = await api('/api/tickets');
+  const tbody = document.getElementById('ticketBody');
+
+  if (!tickets.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="footnote">No tickets submitted yet.</td></tr>`;
+  } else {
+    tbody.innerHTML = tickets.map(t => {
+      const options = STATUSES.map(s => `<option value="${s}" ${s===t.status?'selected':''}>${s}</option>`).join('');
+      const rowClass = t.ticket_code === lastUpdatedCode ? 'updated-row' : '';
+      return `
+        <tr class="${rowClass}">
+          <td>#${t.ticket_code}</td>
+          <td><span class="name-cell"><span class="avatar" style="background:${colorForName(t.employee_name)}">${initials(t.employee_name)}</span>${t.employee_name}</span><span class="footnote" style="margin:2px 0 0 32px;">${t.employee_department||''}</span></td>
+          <td>${t.category}</td>
+          <td>${prioLabel(t.priority)}</td>
+          <td><select class="status-select" data-code="${t.ticket_code}">${options}</select></td>
+          <td>${new Date(t.created_at).toLocaleDateString()}</td>
+          <td>${t.attachment_path ? `<a href="${t.attachment_path}" target="_blank">View</a>` : '—'}</td>
+        </tr>`;
+    }).join('');
+    tbody.querySelectorAll('.status-select').forEach(sel => sel.addEventListener('change', onStatusChange));
+  }
+  lastUpdatedCode = null;
+
+  const open = tickets.filter(t => t.status !== 'Resolved' && t.status !== 'Closed').length;
+  const high = tickets.filter(t => t.priority === 'High' && t.status !== 'Resolved' && t.status !== 'Closed').length;
+  const resolved = tickets.filter(t => t.status === 'Resolved').length;
+  document.getElementById('statOpen').textContent = open;
+  document.getElementById('statHigh').textContent = high;
+  document.getElementById('statResolved').textContent = resolved;
+  document.getElementById('statTotal').textContent = tickets.length;
+
+  drawDonut(tickets);
+}
+
+async function onStatusChange(e) {
+  const code = e.target.dataset.code;
+  const status = e.target.value;
+  try {
+    await api(`/api/tickets/${code}/status`, { method: 'PATCH', body: { status } });
+    lastUpdatedCode = code;
+    showToast(`#${code} updated to "${status}"`);
+    await loadTickets();
+    const card = document.getElementById('itCard');
+    card.classList.add('flash');
+    setTimeout(() => card.classList.remove('flash'), 900);
+  } catch (err) {
+    showToast('Could not update: ' + err.message);
+  }
+}
+
+init();
+</script>
+</body>
+</html>

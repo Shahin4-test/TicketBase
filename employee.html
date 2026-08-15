@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>My Tickets — TicketBase</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div class="hero-top">
+      <div class="hero-title">
+        <div class="brand-full"><img src="/img/logo-full.png" alt="TicketBase"></div>
+        <div>
+          <p class="sub">a place where issues get fixed</p>
+        </div>
+      </div>
+      <div class="hero-actions">
+        <span class="who">Signed in as <b id="whoName">—</b></span>
+        <button class="btn ghost small" onclick="logout()">Sign out</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="stat-row">
+    <div class="stat"><div class="label">Open</div><div class="value" id="statOpen">0</div></div>
+    <div class="stat"><div class="label">Resolved</div><div class="value" id="statResolved">0</div></div>
+    <div class="stat"><div class="label">High Priority</div><div class="value" id="statHigh">0</div></div>
+    <div class="stat"><div class="label">Total Submitted</div><div class="value" id="statTotal">0</div></div>
+  </div>
+
+  <div class="split">
+    <div>
+      <div class="card">
+        <h3>📝 Submit New Ticket</h3>
+        <div class="field"><label>Issue Category</label>
+          <select id="category">
+            <option>System Issue</option>
+            <option>Printer / Scanner Issue</option>
+            <option>Network / WiFi Issue</option>
+            <option>Business Central Issue</option>
+            <option>Truein Issue</option>
+            <option>Email / Outlook Issue</option>
+            <option>Software Installation Request</option>
+            <option>Access Permission Request</option>
+            <option>Hardware Fault</option>
+            <option>New Device Setup</option>
+            <option>Other IT Support</option>
+          </select>
+        </div>
+        <div class="field"><label>Issue Description</label>
+          <textarea id="description" placeholder="Describe the issue..."></textarea>
+        </div>
+        <div class="field"><label>Priority</label>
+          <div class="priority-row">
+            <div class="priority-opt low selected" data-p="Low">Low</div>
+            <div class="priority-opt medium" data-p="Medium">Medium</div>
+            <div class="priority-opt high" data-p="High">High</div>
+          </div>
+        </div>
+        <div class="field"><label>Attachment (optional)</label>
+          <div class="dropzone" id="dropzone">
+            <div class="dz-icon">📎</div>
+            <div class="dz-title">Drag &amp; drop a file, or <b>click to browse</b></div>
+            <div class="dz-hint">PNG, JPG or PDF — up to 10MB</div>
+            <input type="file" id="attachment" accept=".png,.jpg,.jpeg,.pdf">
+          </div>
+          <div id="dzFileRow"></div>
+        </div>
+        <button class="btn" id="submitBtn" style="width:100%;">Submit Ticket</button>
+        <div class="error-msg" id="err"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card" id="ticketsCard">
+        <h3>📋 My Tickets</h3>
+        <table>
+          <thead><tr><th>ID</th><th>Category</th><th>Priority</th><th>Assigned To</th><th>Status</th><th>Submitted</th><th>Closed</th></tr></thead>
+          <tbody id="ticketBody"><tr><td colspan="7" class="footnote">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toastWrap"></div>
+
+<script src="/js/app.js"></script>
+<script>
+let currentUser = null;
+let lastNewCode = null;
+
+async function init() {
+  currentUser = await requireSession('employee');
+  if (!currentUser) return;
+  document.getElementById('whoName').textContent = currentUser.name;
+  await loadTickets();
+}
+
+function formatDateTime(value) {
+  if (!value) return '—';
+  const d = new Date(value.replace(' ', 'T') + 'Z');
+  if (isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString() + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+async function loadTickets() {
+  const { tickets } = await api('/api/tickets/mine');
+  const tbody = document.getElementById('ticketBody');
+
+  if (!tickets.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="footnote">No tickets yet — submit your first one on the left.</td></tr>`;
+  } else {
+    tbody.innerHTML = tickets.map(t => `
+      <tr class="${t.ticket_code === lastNewCode ? 'new-row' : ''}">
+        <td>#${t.ticket_code}</td>
+        <td>${t.category}</td>
+        <td>${prioLabel(t.priority)}</td>
+        <td>${t.assigned_name || '<span class="footnote" style="margin:0;">Unassigned</span>'}</td>
+        <td>${statusPill(t.status)}</td>
+        <td>${formatDateTime(t.created_at)}</td>
+        <td>${formatDateTime(t.closed_at)}</td>
+      </tr>
+    `).join('');
+  }
+  lastNewCode = null;
+
+  const open = tickets.filter(t => t.status !== 'Resolved' && t.status !== 'Closed').length;
+  const resolved = tickets.filter(t => t.status === 'Resolved').length;
+  const high = tickets.filter(t => t.priority === 'High' && t.status !== 'Resolved' && t.status !== 'Closed').length;
+  document.getElementById('statOpen').textContent = open;
+  document.getElementById('statResolved').textContent = resolved;
+  document.getElementById('statHigh').textContent = high;
+  document.getElementById('statTotal').textContent = tickets.length;
+}
+
+document.querySelectorAll('.priority-opt').forEach(opt => {
+  opt.addEventListener('click', () => {
+    document.querySelectorAll('.priority-opt').forEach(o => o.classList.remove('selected'));
+    opt.classList.add('selected');
+  });
+});
+
+// ---- drag & drop attachment ----
+const dropzone = document.getElementById('dropzone');
+const fileInputEl = document.getElementById('attachment');
+const dzFileRow = document.getElementById('dzFileRow');
+
+function renderSelectedFile() {
+  const file = fileInputEl.files[0];
+  if (!file) { dzFileRow.innerHTML = ''; return; }
+  const sizeKb = Math.round(file.size / 1024);
+  dzFileRow.innerHTML = `
+    <div class="dz-file">
+      <span class="dz-file-icon">📄</span>
+      <span class="dz-file-name">${file.name}</span>
+      <span class="footnote" style="margin:0;">${sizeKb} KB</span>
+      <span class="dz-remove" id="dzRemove">✕</span>
+    </div>`;
+  document.getElementById('dzRemove').addEventListener('click', (e) => {
+    e.stopPropagation();
+    fileInputEl.value = '';
+    renderSelectedFile();
+  });
+}
+
+dropzone.addEventListener('click', () => fileInputEl.click());
+fileInputEl.addEventListener('change', renderSelectedFile);
+
+['dragenter', 'dragover'].forEach(evt => {
+  dropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    dropzone.classList.add('drag-over');
+  });
+});
+['dragleave', 'drop'].forEach(evt => {
+  dropzone.addEventListener(evt, (e) => {
+    e.preventDefault();
+    dropzone.classList.remove('drag-over');
+  });
+});
+dropzone.addEventListener('drop', (e) => {
+  const file = e.dataTransfer.files[0];
+  if (file) {
+    fileInputEl.files = e.dataTransfer.files;
+    renderSelectedFile();
+  }
+});
+
+document.getElementById('submitBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('submitBtn');
+  const err = document.getElementById('err');
+  err.textContent = '';
+  const category = document.getElementById('category').value;
+  const description = document.getElementById('description').value.trim();
+  const priority = document.querySelector('.priority-opt.selected').dataset.p;
+  const fileInput = document.getElementById('attachment');
+
+  if (!description) { err.textContent = 'Please describe the issue.'; return; }
+
+  btn.disabled = true;
+  btn.textContent = 'Submitting...';
+
+  try {
+    const formData = new FormData();
+    formData.append('category', category);
+    formData.append('description', description);
+    formData.append('priority', priority);
+    if (fileInput.files[0]) formData.append('attachment', fileInput.files[0]);
+
+    const data = await api('/api/tickets', { method: 'POST', body: formData });
+    lastNewCode = data.ticket.ticket_code;
+    showToast('Ticket #' + data.ticket.ticket_code + ' submitted');
+    document.getElementById('description').value = '';
+    fileInput.value = '';
+    renderSelectedFile();
+    await loadTickets();
+    document.getElementById('ticketsCard').classList.add('flash');
+    setTimeout(() => document.getElementById('ticketsCard').classList.remove('flash'), 900);
+  } catch (e) {
+    err.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Submit Ticket';
+  }
+});
+
+init();
+</script>
+</body>
+</html>

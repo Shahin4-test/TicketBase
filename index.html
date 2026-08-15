@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html><head><meta charset="UTF-8"><title>TicketBase</title></head>
+<body>
+<script>
+const isAdminHost = window.location.hostname === 'admin.ticketbase.local';
+fetch('/api/me').then(r=>r.json()).then(({user})=>{
+  if (!user) window.location.href = isAdminHost ? '/admin/login.html' : '/login.html';
+  else window.location.href = user.role === 'it_support' ? '/admin/dashboard.html' : '/employee.html';
+});
+</script>
+</body></html>

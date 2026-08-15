@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Create admin account — TicketBase</title>
+<link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="auth-body">
+<div class="auth-shell">
+  <div class="auth-wrap">
+    <div class="card">
+      <div class="auth-banner">
+        <div class="brand-full"><img src="/img/logo-full.png" alt="TicketBase"></div>
+        <h1>Create admin account <span class="admin-tag">Admin</span></h1>
+        <p class="sub">a place where issues get fixed</p>
+      </div>
+      <div class="auth-body-pad">
+        <div class="field"><label>Full name</label><input type="text" id="name"></div>
+        <div class="field"><label>Email</label><input type="email" id="email"></div>
+        <div class="field"><label>Department</label><input type="text" id="department" placeholder="e.g. IT"></div>
+        <div class="field"><label>Password</label><input type="password" id="password"></div>
+        <button class="btn" id="signupBtn" style="width:100%;">Create admin account</button>
+        <div class="error-msg" id="err"></div>
+        <p class="footnote" style="margin-top:14px;">Already have an admin account? <a href="/admin/login.html">Sign in</a></p>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+document.getElementById('signupBtn').addEventListener('click', async () => {
+  const name = document.getElementById('name').value.trim();
+  const email = document.getElementById('email').value.trim();
+  const department = document.getElementById('department').value.trim();
+  const password = document.getElementById('password').value;
+  const err = document.getElementById('err');
+  err.textContent = '';
+  try {
+    const res = await fetch('/admin/api/signup', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, email, password, department })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Could not create account.');
+    window.location.href = '/admin/dashboard.html';
+  } catch (e) {
+    err.textContent = e.message;
+  }
+});
+</script>
+</body>
+</html>
